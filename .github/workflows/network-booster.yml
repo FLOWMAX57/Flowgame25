@@ -5,6 +5,8 @@ on:
     paths:
       - 'net-booster/**'
       - '.github/workflows/network-booster.yml'
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -24,3 +26,10 @@ jobs:
         with:
           name: network-booster-apk
           path: net-booster/app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp net-booster/app/build/outputs/apk/debug/app-debug.apk network-booster.apk
+          gh release delete net-booster-latest --yes --cleanup-tag || true
+          gh release create net-booster-latest network-booster.apk --target "$GITHUB_SHA" --title "تسريع الشبكة" --notes "APK"

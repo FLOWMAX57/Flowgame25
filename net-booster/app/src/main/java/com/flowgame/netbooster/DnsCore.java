@@ -190,20 +190,20 @@ public final class DnsCore {
 
     /** ذاكرة مؤقتة للردود الناجحة. */
     public static final class Cache {
-        private static final class Entry {
+        private static final class Cached {
             final byte[] reply;
             final long expires;
-            Entry(byte[] reply, long expires) { this.reply = reply; this.expires = expires; }
+            Cached(byte[] reply, long expires) { this.reply = reply; this.expires = expires; }
         }
 
-        private final Map<String, Entry> map = new LinkedHashMap<String, Entry>(64, 0.75f, true) {
-            @Override protected boolean removeEldestEntry(Map.Entry<String, Entry> e) { return size() > 500; }
+        private final Map<String, Cached> map = new LinkedHashMap<String, Cached>(64, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<String, Cached> e) { return size() > 500; }
         };
 
         public synchronized byte[] get(byte[] query, long nowMs) {
             int end = questionEnd(query);
             if (end < 0) return null;
-            Entry entry = map.get(key(query, end));
+            Cached entry = map.get(key(query, end));
             if (entry == null || entry.expires <= nowMs) return null;
             byte[] reply = entry.reply.clone();
             reply[0] = query[0];
@@ -217,7 +217,7 @@ public final class DnsCore {
             if (end < 0 || (reply[3] & 0x0F) != 0 || (reply[2] & 0x02) != 0) return;
             int ttl = minTtl(reply, end);
             if (ttl <= 0) return;
-            map.put(key(reply, end), new Entry(reply.clone(), nowMs + Math.min(ttl, 300) * 1000L));
+            map.put(key(reply, end), new Cached(reply.clone(), nowMs + Math.min(ttl, 300) * 1000L));
         }
 
         public synchronized void clear() { map.clear(); }
