@@ -30,6 +30,19 @@
         <package android:name="com.android.chrome" />
         <package android:name="com.android.vending" />
         <package android:name="com.android.providers.downloads" />
+        <package android:name="com.dts.freefireth" />
+        <package android:name="com.dts.freefiremax" />
+        <package android:name="com.tencent.ig" />
+        <package android:name="com.pubg.imobile" />
+        <package android:name="com.pubg.krmobile" />
+        <package android:name="com.vng.pubgmobile" />
+        <package android:name="com.rekoo.pubgm" />
+        <package android:name="com.activision.callofduty.shooter" />
+        <package android:name="com.mobile.legends" />
+        <package android:name="com.supercell.clashofclans" />
+        <package android:name="com.supercell.clashroyale" />
+        <package android:name="com.roblox.client" />
+        <package android:name="com.google.android.play.games" />
     </queries>
 
     <application

@@ -68,6 +68,23 @@ public class BoostService extends VpnService {
     private ScheduledFuture<?> pendingTest;
     private ConnectivityManager.NetworkCallback networkCallback;
 
+    /** التطبيقات البتفضل شغالة في وضع الألعاب. */
+    private static final String[] GAME_APPS = {
+            "com.dts.freefireth",
+            "com.dts.freefiremax",
+            "com.tencent.ig",
+            "com.pubg.imobile",
+            "com.pubg.krmobile",
+            "com.vng.pubgmobile",
+            "com.rekoo.pubgm",
+            "com.activision.callofduty.shooter",
+            "com.mobile.legends",
+            "com.supercell.clashofclans",
+            "com.supercell.clashroyale",
+            "com.roblox.client",
+            "com.google.android.play.games",
+            "com.google.android.gms"};
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
@@ -95,12 +112,13 @@ public class BoostService extends VpnService {
                     .addDnsServer(Servers.VIRTUAL_DNS)
                     .setMtu(4096);
             builder.addDisallowedApplication(getPackageName());
-            if (focus()) {
-                // كل النت يدخل الـVPN ويتوقف، ما عدا تطبيقات السوشيال
+            String mode = mode();
+            if (!mode.equals("normal")) {
+                // كل النت يدخل الـVPN ويتوقف، ما عدا تطبيقات الوضع المختار
                 builder.addRoute("0.0.0.0", 0)
                         .addAddress("fd00:1:fd00:1::1", 128)
                         .addRoute("::", 0);
-                for (String app : SOCIAL_APPS) {
+                for (String app : mode.equals("games") ? GAME_APPS : SOCIAL_APPS) {
                     try {
                         builder.addDisallowedApplication(app);
                     } catch (PackageManager.NameNotFoundException notInstalled) {
@@ -150,8 +168,17 @@ public class BoostService extends VpnService {
         return getSharedPreferences("settings", MODE_PRIVATE).getBoolean("adblock", false);
     }
 
-    private boolean focus() {
-        return getSharedPreferences("settings", MODE_PRIVATE).getBoolean("focus", false);
+    /** normal أو social أو games. */
+    private String mode() {
+        return getSharedPreferences("settings", MODE_PRIVATE).getString("mode", "normal");
+    }
+
+    private String title() {
+        switch (mode()) {
+            case "games": return "وضع الألعاب: باقي التطبيقات موقوفة";
+            case "social": return "وضع السوشيال: باقي التطبيقات موقوفة";
+            default: return "تسريع الشبكة شغال";
+        }
     }
 
     /** نجهز عناوين السوشيال مقدماً. */
@@ -286,7 +313,7 @@ public class BoostService extends VpnService {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, "boost") : new Notification.Builder(this);
         return b.setSmallIcon(R.drawable.ic_bolt)
-                .setContentTitle(focus() ? "وضع السوشيال: باقي التطبيقات موقوفة" : "تسريع الشبكة شغال")
+                .setContentTitle(title())
                 .setContentText(text)
                 .setContentIntent(open)
                 .setOngoing(true)

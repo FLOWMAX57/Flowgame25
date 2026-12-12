@@ -18,6 +18,8 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -81,36 +83,30 @@ public class MainActivity extends Activity {
         });
         page.addView(adBlock);
 
-        Switch focus = new Switch(this);
-        focus.setText("وضع السوشيال والتنزيل  ");
-        focus.setTextColor(Color.WHITE);
-        focus.setPadding(0, dp(8), 0, dp(4));
-        focus.setChecked(getSharedPreferences("settings", MODE_PRIVATE).getBoolean("focus", false));
-        focus.setOnCheckedChangeListener((v, checked) -> {
-            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("focus", checked).apply();
+        RadioGroup modes = new RadioGroup(this);
+        String[][] options = {
+                {"normal", "عادي: كل التطبيقات شغالة"},
+                {"games", "🎮 وضع الألعاب: فري فاير وببجي"},
+                {"social", "وضع السوشيال والتنزيل"}};
+        String selected = getSharedPreferences("settings", MODE_PRIVATE).getString("mode", "normal");
+        for (String[] option : options) {
+            RadioButton button = new RadioButton(this);
+            button.setId(View.generateViewId());
+            button.setTag(option[0]);
+            button.setText(option[1]);
+            button.setTextColor(Color.WHITE);
+            button.setTextSize(16);
+            modes.addView(button);
+            if (option[0].equals(selected)) modes.check(button.getId());
+        }
+        modes.setOnCheckedChangeListener((group, id) -> {
+            String mode = (String) group.findViewById(id).getTag();
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putString("mode", mode).apply();
             if (BoostService.running) send(BoostService.ACTION_RESTART);
         });
-        page.addView(focus);
-        page.addView(text("بيخلي الشبكة لفيسبوك وواتساب ويوتيوب وتيك توك وتلغرام وإنستغرام وسناب "
-                + "وكروم ومتجر Play، وبيوقف النت عن أي تطبيق تاني.", 13, Color.GRAY));
-
-        TextView title = text("منزّل الملفات السريع", 20, Color.WHITE);
-        title.setPadding(0, dp(24), 0, dp(4));
-        page.addView(title);
-        link = new EditText(this);
-        link.setHint("الصق رابط الملف المباشر هنا");
-        link.setTextColor(Color.WHITE);
-        link.setHintTextColor(Color.GRAY);
-        link.setSingleLine(true);
-        link.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        page.addView(link, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        download = new Button(this);
-        download.setOnClickListener(v -> startDownload());
-        page.addView(download);
-        downloadStatus = text("", 14, Color.LTGRAY);
-        page.addView(downloadStatus);
-        fillShared(getIntent());
+        page.addView(modes);
+        page.addView(text("وضع الألعاب ووضع السوشيال بيوقفوا النت عن أي تطبيق خارج الوضع. "
+                + "قبل ما تلعب أوقف أي تنزيل.", 13, Color.GRAY));
 
         retest = new Button(this);
         retest.setText("اختبر السيرفرات تاني");
