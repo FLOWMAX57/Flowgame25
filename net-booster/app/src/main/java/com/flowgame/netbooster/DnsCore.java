@@ -145,7 +145,27 @@ public final class DnsCore {
     }
 
     static final String[] TEST_DOMAINS = {
-            "google.com", "facebook.com", "youtube.com", "whatsapp.net", "tiktok.com", "wikipedia.org"};
+            "facebook.com", "graph.facebook.com", "web.whatsapp.com", "mmg.whatsapp.net",
+            "instagram.com", "tiktok.com"};
+
+    private static final String[] SOCIAL = {
+            "facebook.com", "facebook.net", "fbcdn.net", "fbsbx.com", "messenger.com", "whatsapp.com",
+            "whatsapp.net", "instagram.com", "cdninstagram.com", "tiktok.com", "tiktokcdn.com", "tiktokv.com",
+            "telegram.org", "t.me", "snapchat.com", "sc-cdn.net", "twitter.com", "x.com", "twimg.com"};
+
+    /** هل السؤال عن تطبيق تواصل اجتماعي؟ */
+    public static boolean isSocial(byte[] query) {
+        int end = questionEnd(query);
+        if (end < 0) return false;
+        StringBuilder name = new StringBuilder();
+        for (int p = 12; query[p] != 0; p += (query[p] & 0xFF) + 1) {
+            name.append('.');
+            for (int i = 1; i <= (query[p] & 0xFF); i++) name.append((char) (query[p + i] & 0xFF));
+        }
+        String full = name.toString().toLowerCase(java.util.Locale.ROOT);
+        for (String domain : SOCIAL) if (full.endsWith("." + domain)) return true;
+        return false;
+    }
 
     public static Result measure(InetAddress server, Protector protector) {
         List<Integer> times = new ArrayList<>();
@@ -200,11 +220,14 @@ public final class DnsCore {
             @Override protected boolean removeEldestEntry(Map.Entry<String, Cached> e) { return size() > 500; }
         };
 
-        public synchronized byte[] get(byte[] query, long nowMs) {
+        public byte[] get(byte[] query, long nowMs) { return get(query, nowMs, 0); }
+
+        /** maxStaleMs: نقبل رد منتهي حديثاً (للسوشيال) ونحدثه في الخلفية. */
+        public synchronized byte[] get(byte[] query, long nowMs, long maxStaleMs) {
             int end = questionEnd(query);
             if (end < 0) return null;
             Cached entry = map.get(key(query, end));
-            if (entry == null || entry.expires <= nowMs) return null;
+            if (entry == null || entry.expires + maxStaleMs <= nowMs) return null;
             byte[] reply = entry.reply.clone();
             reply[0] = query[0];
             reply[1] = query[1];

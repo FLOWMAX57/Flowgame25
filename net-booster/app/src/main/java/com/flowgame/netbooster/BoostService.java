@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -37,7 +38,17 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class BoostService extends VpnService {
     static final String ACTION_STOP = "com.flowgame.netbooster.STOP";
     static final String ACTION_RETEST = "com.flowgame.netbooster.RETEST";
+    static final String ACTION_RESTART = "com.flowgame.netbooster.RESTART";
     private static final int NOTIFICATION_ID = 1;
+    private static final long STALE_MS = 30 * 60 * 1000L;
+
+    /** التطبيقات البتفضل شغالة في وضع السوشيال (gms عشان الإشعارات). */
+    private static final String[] SOCIAL_APPS = {
+            "com.facebook.katana", "com.facebook.lite", "com.facebook.orca", "com.facebook.mlite",
+            "com.whatsapp", "com.whatsapp.w4b", "com.instagram.android", "com.instagram.lite",
+            "com.zhiliaoapp.musically", "com.zhiliaoapp.musically.go", "com.ss.android.ugc.trill",
+            "org.telegram.messenger", "com.snapchat.android", "com.twitter.android",
+            "com.google.android.gms"};
 
     static volatile boolean running;
     static volatile List<DnsCore.Result> results = new ArrayList<>();
@@ -63,6 +74,7 @@ public class BoostService extends VpnService {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (ACTION_RESTART.equals(action)) shutdown();
         showForeground();
         if (!active) {
             start();
@@ -79,11 +91,25 @@ public class BoostService extends VpnService {
                     .setSession("تسريع الشبكة")
                     .addAddress("10.111.222.1", 32)
                     .addDnsServer(Servers.VIRTUAL_DNS)
-                    .addRoute(Servers.VIRTUAL_DNS, 32)
-                    .allowFamily(OsConstants.AF_INET6)
-                    .allowBypass()
                     .setMtu(4096);
             builder.addDisallowedApplication(getPackageName());
+            if (focus()) {
+                // كل النت يدخل الـVPN ويتوقف، ما عدا تطبيقات السوشيال
+                builder.addRoute("0.0.0.0", 0)
+                        .addAddress("fd00:1:fd00:1::1", 128)
+                        .addRoute("::", 0);
+                for (String app : SOCIAL_APPS) {
+                    try {
+                        builder.addDisallowedApplication(app);
+                    } catch (PackageManager.NameNotFoundException notInstalled) {
+                        // التطبيق ما مثبت
+                    }
+                }
+            } else {
+                builder.addRoute(Servers.VIRTUAL_DNS, 32)
+                        .allowFamily(OsConstants.AF_INET6)
+                        .allowBypass();
+            }
             if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false);
             tun = builder.establish();
         } catch (Exception e) {
@@ -122,6 +148,22 @@ public class BoostService extends VpnService {
         return getSharedPreferences("settings", MODE_PRIVATE).getBoolean("adblock", false);
     }
 
+    private boolean focus() {
+        return getSharedPreferences("settings", MODE_PRIVATE).getBoolean("focus", false);
+    }
+
+    /** نجهز عناوين السوشيال مقدماً. */
+    private void prewarm() {
+        for (String domain : DnsCore.TEST_DOMAINS) {
+            try {
+                byte[] reply = DnsCore.race(DnsCore.buildQuery(domain), upstream, 1500, this::protect);
+                if (reply != null) cache.put(reply, android.os.SystemClock.elapsedRealtime());
+            } catch (IOException ignored) {
+                // نجرب تاني في الاختبار الجاي
+            }
+        }
+    }
+
     private synchronized void scheduleTest(int delaySeconds) {
         if (!active) return;
         if (pendingTest != null) pendingTest.cancel(false);
@@ -140,6 +182,7 @@ public class BoostService extends VpnService {
             }
             upstream = best.isEmpty() ? candidates.subList(0, 2) : best;
             results = measured;
+            prewarm();
             String text = best.isEmpty()
                     ? "ما في رد من السيرفرات، تأكد من الشبكة"
                     : Servers.name(best.get(0)) + " — " + measured.get(0).medianMs + " ms";
@@ -177,6 +220,10 @@ public class BoostService extends VpnService {
         try {
             long now = android.os.SystemClock.elapsedRealtime();
             byte[] reply = cache.get(query, now);
+            if (reply == null && DnsCore.isSocial(query)) {
+                reply = cache.get(query, now, STALE_MS);
+                if (reply != null) workers.execute(() -> refresh(query));
+            }
             if (reply != null) {
                 cacheHits.incrementAndGet();
             } else {
@@ -206,6 +253,15 @@ public class BoostService extends VpnService {
         }
     }
 
+    private void refresh(byte[] query) {
+        try {
+            byte[] reply = DnsCore.race(query, upstream, 1500, this::protect);
+            if (reply != null) cache.put(reply, android.os.SystemClock.elapsedRealtime());
+        } catch (IOException ignored) {
+            // النسخة القديمة لسه موجودة
+        }
+    }
+
     private void showForeground() {
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26) {
@@ -228,7 +284,7 @@ public class BoostService extends VpnService {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, "boost") : new Notification.Builder(this);
         return b.setSmallIcon(R.drawable.ic_bolt)
-                .setContentTitle("تسريع الشبكة شغال")
+                .setContentTitle(focus() ? "وضع السوشيال: باقي التطبيقات موقوفة" : "تسريع الشبكة شغال")
                 .setContentText(text)
                 .setContentIntent(open)
                 .setOngoing(true)

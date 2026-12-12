@@ -76,6 +76,19 @@ public class MainActivity extends Activity {
         });
         page.addView(adBlock);
 
+        Switch focus = new Switch(this);
+        focus.setText("وضع السوشيال: كل النت لفيسبوك وواتساب  ");
+        focus.setTextColor(Color.WHITE);
+        focus.setPadding(0, dp(8), 0, dp(4));
+        focus.setChecked(getSharedPreferences("settings", MODE_PRIVATE).getBoolean("focus", false));
+        focus.setOnCheckedChangeListener((v, checked) -> {
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("focus", checked).apply();
+            if (BoostService.running) send(BoostService.ACTION_RESTART);
+        });
+        page.addView(focus);
+        page.addView(text("بيوقف النت عن باقي التطبيقات (المتصفح، يوتيوب، التحديثات) عشان فيسبوك "
+                + "وماسنجر وواتساب وإنستغرام وتيك توك وتلغرام ياخدوا الشبكة كلها.", 13, Color.GRAY));
+
         retest = new Button(this);
         retest.setText("اختبر السيرفرات تاني");
         retest.setOnClickListener(v -> send(BoostService.ACTION_RETEST));
