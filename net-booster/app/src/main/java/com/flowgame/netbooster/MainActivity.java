@@ -108,6 +108,24 @@ public class MainActivity extends Activity {
         page.addView(text("وضع الألعاب ووضع السوشيال بيوقفوا النت عن أي تطبيق خارج الوضع. "
                 + "قبل ما تلعب أوقف أي تنزيل.", 13, Color.GRAY));
 
+        TextView title = text("منزّل الملفات السريع", 20, Color.WHITE);
+        title.setPadding(0, dp(24), 0, dp(4));
+        page.addView(title);
+        link = new EditText(this);
+        link.setHint("الصق رابط الملف المباشر هنا");
+        link.setTextColor(Color.WHITE);
+        link.setHintTextColor(Color.GRAY);
+        link.setSingleLine(true);
+        link.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        page.addView(link, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        download = new Button(this);
+        download.setOnClickListener(v -> startDownload());
+        page.addView(download);
+        downloadStatus = text("", 14, Color.LTGRAY);
+        page.addView(downloadStatus);
+        fillShared(getIntent());
+
         retest = new Button(this);
         retest.setText("اختبر السيرفرات تاني");
         retest.setOnClickListener(v -> send(BoostService.ACTION_RETEST));
