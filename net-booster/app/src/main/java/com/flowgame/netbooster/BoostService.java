@@ -48,7 +48,9 @@ public class BoostService extends VpnService {
             "com.whatsapp", "com.whatsapp.w4b", "com.instagram.android", "com.instagram.lite",
             "com.zhiliaoapp.musically", "com.zhiliaoapp.musically.go", "com.ss.android.ugc.trill",
             "org.telegram.messenger", "com.snapchat.android", "com.twitter.android",
-            "com.google.android.gms"};
+            "com.google.android.youtube", "com.google.android.apps.youtube.music",
+            "org.thunderdog.challegram", "com.android.chrome", "com.android.vending",
+            "com.android.providers.downloads", "com.google.android.gms"};
 
     static volatile boolean running;
     static volatile List<DnsCore.Result> results = new ArrayList<>();

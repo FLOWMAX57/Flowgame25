@@ -11,10 +11,12 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.telephony.TelephonyManager;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -28,6 +30,9 @@ public class MainActivity extends Activity {
     private TextView status;
     private TextView stats;
     private TextView servers;
+    private EditText link;
+    private Button download;
+    private TextView downloadStatus;
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
@@ -77,7 +82,7 @@ public class MainActivity extends Activity {
         page.addView(adBlock);
 
         Switch focus = new Switch(this);
-        focus.setText("وضع السوشيال: كل النت لفيسبوك وواتساب  ");
+        focus.setText("وضع السوشيال والتنزيل  ");
         focus.setTextColor(Color.WHITE);
         focus.setPadding(0, dp(8), 0, dp(4));
         focus.setChecked(getSharedPreferences("settings", MODE_PRIVATE).getBoolean("focus", false));
@@ -86,8 +91,26 @@ public class MainActivity extends Activity {
             if (BoostService.running) send(BoostService.ACTION_RESTART);
         });
         page.addView(focus);
-        page.addView(text("بيوقف النت عن باقي التطبيقات (المتصفح، يوتيوب، التحديثات) عشان فيسبوك "
-                + "وماسنجر وواتساب وإنستغرام وتيك توك وتلغرام ياخدوا الشبكة كلها.", 13, Color.GRAY));
+        page.addView(text("بيخلي الشبكة لفيسبوك وواتساب ويوتيوب وتيك توك وتلغرام وإنستغرام وسناب "
+                + "وكروم ومتجر Play، وبيوقف النت عن أي تطبيق تاني.", 13, Color.GRAY));
+
+        TextView title = text("منزّل الملفات السريع", 20, Color.WHITE);
+        title.setPadding(0, dp(24), 0, dp(4));
+        page.addView(title);
+        link = new EditText(this);
+        link.setHint("الصق رابط الملف المباشر هنا");
+        link.setTextColor(Color.WHITE);
+        link.setHintTextColor(Color.GRAY);
+        link.setSingleLine(true);
+        link.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        page.addView(link, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        download = new Button(this);
+        download.setOnClickListener(v -> startDownload());
+        page.addView(download);
+        downloadStatus = text("", 14, Color.LTGRAY);
+        page.addView(downloadStatus);
+        fillShared(getIntent());
 
         retest = new Button(this);
         retest.setText("اختبر السيرفرات تاني");
@@ -111,6 +134,34 @@ public class MainActivity extends Activity {
                 != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
         }
+    }
+
+    private void startDownload() {
+        if (DownloadService.busy) {
+            startService(new Intent(this, DownloadService.class).setAction(DownloadService.ACTION_CANCEL));
+            return;
+        }
+        String url = link.getText().toString().trim();
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            downloadStatus.setText("الرابط لازم يبدأ بـ http أو https");
+            return;
+        }
+        Intent intent = new Intent(this, DownloadService.class).putExtra("url", url);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
+        else startService(intent);
+    }
+
+    /** لما المستخدم "يشارك" رابط للتطبيق. */
+    private void fillShared(Intent intent) {
+        String shared = intent == null ? null : intent.getStringExtra(Intent.EXTRA_TEXT);
+        if (shared == null) return;
+        java.util.regex.Matcher m = android.util.Patterns.WEB_URL.matcher(shared);
+        if (m.find()) link.setText(m.group());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        fillShared(intent);
     }
 
     private TextView text(String value, int size, int color) {
@@ -181,6 +232,8 @@ public class MainActivity extends Activity {
             }
         }
         servers.setText(list.toString().trim());
+        download.setText(DownloadService.busy ? "إلغاء التنزيل" : "نزّل بسرعة");
+        downloadStatus.setText(DownloadService.message);
     }
 
     @Override protected void onResume() {
