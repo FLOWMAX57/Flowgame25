@@ -6,6 +6,8 @@ API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 
 fail() {
     echo "FAILED: $1"
+    echo "SCREEN: $(adb shell uiautomator dump /sdcard/ui.xml 2>&1)"
+    adb exec-out cat /sdcard/ui.xml | grep -o ' text="[^"]*"' | grep -v 'text=""' | sed 's/^/SCREEN:/'
     adb logcat -d -s AndroidRuntime:E | tail -40
     adb exec-out screencap -p > "failure-$API.png"
     exit 1
@@ -16,6 +18,7 @@ alive() {
     echo "OK $1"
 }
 dump() {
+    adb shell rm -f /sdcard/ui.xml
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
     adb exec-out cat /sdcard/ui.xml
 }
