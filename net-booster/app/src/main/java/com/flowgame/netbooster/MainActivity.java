@@ -98,6 +98,7 @@ public class MainActivity extends Activity {
         if (state != null) current = state.getString("page", "home");
         else handleIntent(getIntent());
         show(current);
+        Update.check(this);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
@@ -148,6 +149,7 @@ public class MainActivity extends Activity {
             case "downloads": downloadsPage(); break;
             case "network": networkPage(); break;
             case "settings": settingsPage(); break;
+            case "update": updatePage(); break;
             default: homePage();
         }
         scroll.removeAllViews();
@@ -263,6 +265,7 @@ public class MainActivity extends Activity {
         text(page, "تسريع الشبكة", 26, Color.WHITE).setGravity(Gravity.CENTER);
         text(page, "Network Booster PRO", 13, MUTED).setGravity(Gravity.CENTER);
         TextView network = text(card(), "", 15, Color.WHITE);
+        Button newVersion = button(page, "🔄 في تحديث جديد — اضغط هنا", GAME, () -> show("update"));
 
         Button power = button(page, "تشغيل", ACCENT, () -> {
             if (BoostService.running) send(BoostService.ACTION_STOP);
@@ -281,6 +284,7 @@ public class MainActivity extends Activity {
         TextView log = text(logCard, "", 12, MUTED);
 
         updater = () -> {
+            newVersion.setVisibility(Update.available(this) ? View.VISIBLE : View.GONE);
             boolean on = BoostService.running;
             String operator = Servers.operator(this);
             network.setText((Servers.online(this) ? "● الإنترنت متصل" : "○ ما في إنترنت")
@@ -604,10 +608,15 @@ public class MainActivity extends Activity {
             toast("تم إيقاف كل الخدمات");
         });
 
+        button(page, "التحقق من التحديث", ACCENT, () -> {
+            Update.check(this);
+            show("update");
+        });
+
         LinearLayout logCard = card();
         text(logCard, "سجل العمليات والأخطاء", 15, Color.WHITE);
         TextView log = text(logCard, "", 12, MUTED);
-        text(page, "الإصدار 2.0.0 • ما بنجمع أي بيانات، والسجل محفوظ في تلفونك بس.", 12, MUTED);
+        text(page, "الإصدار " + Update.installedName(this) + " • ما بنجمع أي بيانات، والسجل محفوظ في تلفونك بس.", 12, MUTED);
 
         updater = () -> {
             StringBuilder s = new StringBuilder();
@@ -617,6 +626,37 @@ public class MainActivity extends Activity {
             }
             results.setText(s.toString().trim());
             log.setText(App.recent(this, 30));
+        };
+    }
+
+    // ---------- التحديث ----------
+
+    private void updatePage() {
+        text(page, "تحديث التطبيق", 24, Color.WHITE);
+        TextView info = text(card(), "", 15, Color.WHITE);
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        page.addView(bar, new LinearLayout.LayoutParams(-1, dp(14)));
+        TextView note = text(page, "", 14, MUTED);
+        Button install = button(page, "تنزيل وتثبيت التحديث", ACCENT, () -> {
+            // أندرويد 8 وأحدث: لازم تسمح للتطبيق يثبت
+            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                toast("فعل \"السماح من هذا المصدر\" وارجع اضغط تاني");
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            Update.downloadAndInstall(this);
+        });
+        updater = () -> {
+            boolean available = Update.available(this);
+            info.setText("النسخة المثبتة: " + Update.installedName(this)
+                    + (available ? "\nالنسخة الجديدة: " + Update.latestName
+                    + (Update.size.isEmpty() ? "" : " (" + Update.size + ")") : ""));
+            install.setVisibility(available ? View.VISIBLE : View.GONE);
+            install.setEnabled(!Update.busy);
+            bar.setVisibility(Update.percent >= 0 ? View.VISIBLE : View.GONE);
+            bar.setProgress(Math.max(0, Update.percent));
+            note.setText(Update.message);
         };
     }
 

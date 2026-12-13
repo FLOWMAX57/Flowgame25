@@ -33,7 +33,7 @@ for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
     b = re.search(r"bounds=\"([^\"]*)\"", node)
     if t and b:
         nodes.append((html.unescape(t.group(1)), list(map(int, re.findall(r"\d+", b.group(1))))))
-for match in (lambda t: t == want, lambda t: want in t):
+for match in (lambda t: t.lower() == want.lower(), lambda t: want in t):
     for text, (a, b, c, d) in nodes:
         if match(text) and d > b:
             print((a + c) // 2, (b + d) // 2)
@@ -113,4 +113,22 @@ adb exec-out cat "$FILE" > downloaded.bin
 [ "$(sha256sum downloaded.bin | cut -d' ' -f1)" = "$SHA" ] || fail "الملف تالف"
 echo "OK الملف مطابق"
 tap "حذف من القائمة"; sleep 2; alive "حذف"
+
+# التحديث من جوه التطبيق: نثبت نسخة قديمة ونحدثها منها
+adb uninstall $PKG >/dev/null
+adb install update-old.apk || fail "تثبيت النسخة القديمة"
+if [ "$API" -ge 26 ]; then adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow
+else adb shell settings put secure install_non_market_apps 1; fi
+adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
+open_app; sleep 4
+tap "في تحديث جديد"; tap "تنزيل وتثبيت التحديث"; sleep 10
+adb exec-out screencap -p > "installer-$API.png"
+if [ "$API" -ge 26 ]; then tap "Update"; else tap "Install"; fi
+for i in $(seq 1 20); do
+    adb shell dumpsys package $PKG | grep -q "versionCode=2 " && break
+    sleep 3
+done
+adb shell dumpsys package $PKG | grep -q "versionCode=2 " || fail "التحديث ما اتثبت"
+echo "OK التحديث من جوه التطبيق"
+open_app; alive "فتح بعد التحديث"
 echo "ALL OK on API $API"

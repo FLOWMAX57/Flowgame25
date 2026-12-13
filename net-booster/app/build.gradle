@@ -7,8 +7,11 @@ android {
         applicationId 'com.flowgame.netbooster'
         minSdk 24
         targetSdk 34
-        versionCode 6
-        versionName '2.0.0'
+        // رقم البناء من GitHub عشان كل نسخة تكون أحدث من الفاتت
+        versionCode((System.getenv('VERSION_CODE') ?: '6') as int)
+        versionName(System.getenv('VERSION_NAME') ?: '2.1.0')
+        resValue 'string', 'update_url', System.getenv('UPDATE_URL')
+                ?: 'https://github.com/FLOWMAX57/Flowgame25/releases/download/net-booster-latest/version.json'
     }
     // مفتاح التوقيع من GitHub Secrets لو موجود (ما بيتحفظ في المستودع)، وإلا مفتاح debug
     def keystore = System.getenv('KEYSTORE_FILE')

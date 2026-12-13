@@ -34,12 +34,28 @@ jobs:
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        run: gradle --no-daemon :app:lintRelease :app:assembleRelease
-      - run: cp net-booster/app/build/outputs/apk/release/app-release.apk network-booster.apk
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          # نسختين للاختبار: قديمة بتشوف سيرفر محلي، وأحدث منها
+          export UPDATE_URL=http://10.0.2.2:8765/version.json
+          VERSION_CODE=1 VERSION_NAME=0.0.1 gradle --no-daemon :app:assembleRelease
+          cp $APK ../update-old.apk
+          VERSION_CODE=2 VERSION_NAME=0.0.2 gradle --no-daemon :app:assembleRelease
+          cp $APK ../update-new.apk
+          unset UPDATE_URL
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 100)) gradle --no-daemon :app:lintRelease :app:assembleRelease
+          cp $APK ../network-booster.apk
+          printf '{"versionCode":%d,"versionName":"2.1.%d","size":"%s","sha256":"%s","apk":"network-booster.apk"}\n' \
+            $((GITHUB_RUN_NUMBER + 100)) 0 "$(du -h ../network-booster.apk | cut -f1)" \
+            "$(sha256sum ../network-booster.apk | cut -d' ' -f1)" > ../version.json
       - uses: actions/upload-artifact@v4
         with:
           name: network-booster-apk
-          path: network-booster.apk
+          path: |
+            network-booster.apk
+            version.json
+            update-old.apk
+            update-new.apk
 
   emulator:
     needs: build
@@ -85,6 +101,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release delete net-booster-latest --yes --cleanup-tag || true
-          gh release create net-booster-latest network-booster.apk --target "$GITHUB_SHA" \
-            --title "تسريع الشبكة 2.0.0" \
-            --notes "Network Booster PRO 2.0.0 — الحجم: $(du -h network-booster.apk | cut -f1). اتختبر على محاكي Android 7 و14."
+          gh release create net-booster-latest network-booster.apk version.json --target "$GITHUB_SHA" \
+            --title "تسريع الشبكة 2.1.0" \
+            --notes "Network Booster PRO 2.1.0 — الحجم: $(du -h network-booster.apk | cut -f1). اتختبر على محاكي Android 7 و14."
