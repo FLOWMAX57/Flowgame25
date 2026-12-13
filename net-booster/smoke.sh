@@ -1,61 +1,113 @@
 #!/bin/bash
-# يشغل التطبيق على المحاكي ويتأكد إنه ما بيقع
+# يشغل التطبيق على المحاكي ويجرب الميزات
 set -u
 PKG=com.flowgame.netbooster
+API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 
 fail() {
     echo "FAILED: $1"
     adb logcat -d -s AndroidRuntime:E | tail -40
-    adb exec-out screencap -p > failure.png
+    adb exec-out screencap -p > "failure-$API.png"
     exit 1
 }
 alive() {
-    adb shell pidof $PKG >/dev/null || fail "$1: التطبيق وقع"
+    adb shell ps -A 2>/dev/null | grep -q "$PKG" || adb shell ps | grep -q "$PKG" || fail "$1: التطبيق وقع"
     adb logcat -d -s AndroidRuntime:E | grep -q "FATAL EXCEPTION" && fail "$1: crash"
     echo "OK $1"
 }
-# يلمس أول عنصر نصه يحتوي $1، مع التمرير لو ما ظاهر
-tap() {
-    for try in 1 2 3 4; do
-        adb shell uiautomator dump /sdcard/ui.xml >/dev/null
-        xy=$(adb exec-out cat /sdcard/ui.xml | python3 -c '
-import re, sys
+dump() {
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+    adb exec-out cat /sdcard/ui.xml
+}
+# مكان العنصر: النص بالضبط، ولو ما لقينا: النص يحتوي
+find_xy() {
+    dump | python3 -c '
+import re, sys, html
+want = sys.argv[1]
+nodes = []
 for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
-    text = re.search(r" text=\"([^\"]*)\"", node).group(1)
-    if sys.argv[1] in text:
-        a, b, c, d = map(int, re.findall(r"\d+", re.search(r"bounds=\"([^\"]*)\"", node).group(1)))
-        print((a + c) // 2, (b + d) // 2)
-        break' "$1")
-        if [ -n "$xy" ]; then adb shell input tap $xy; return 0; fi
-        adb shell input swipe 500 1500 500 700 300
-        sleep 2
+    t = re.search(r" text=\"([^\"]*)\"", node)
+    b = re.search(r"bounds=\"([^\"]*)\"", node)
+    if t and b:
+        nodes.append((html.unescape(t.group(1)), list(map(int, re.findall(r"\d+", b.group(1))))))
+for match in (lambda t: t == want, lambda t: want in t):
+    for text, (a, b, c, d) in nodes:
+        if match(text) and d > b:
+            print((a + c) // 2, (b + d) // 2)
+            sys.exit()
+' "$1"
+}
+swipe_up() { adb shell input swipe 500 1300 500 600 300; sleep 1; }
+tap() {
+    for try in 1 2 3 4 5 6; do
+        xy=$(find_xy "$1")
+        if [ -n "$xy" ]; then adb shell input tap $xy; sleep 2; return 0; fi
+        swipe_up
     done
     fail "ما لقينا '$1' في الشاشة"
 }
-top() { adb shell input swipe 500 600 500 1900 100; adb shell input swipe 500 600 500 1900 100; sleep 2; }
+sees() {
+    for try in 1 2 3 4 5 6; do
+        dump | grep -q "$1" && { echo "OK شفنا: $1"; return 0; }
+        swipe_up
+    done
+    fail "ما ظهر '$1'"
+}
 vpn() { adb shell ip addr | grep -q "10.111.222.1" || fail "$1: الـVPN ما اشتغل"; echo "OK $1 vpn"; }
+no_vpn() { adb shell ip addr | grep -q "10.111.222.1" && fail "$1: الـVPN لسه شغال"; echo "OK $1 no vpn"; }
+open_app() { adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 4; }
 
-adb install -r net-booster/app/build/outputs/apk/debug/app-debug.apk || fail "التثبيت"
+python3 net-booster/tests/slow_server.py &
+SERVER=$!
+trap 'kill $SERVER' EXIT
+SHA=$(python3 net-booster/tests/slow_server.py --sha)
+
+adb install -r network-booster.apk || fail "التثبيت"
 adb shell appops set $PKG ACTIVATE_VPN allow
-adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
+adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
 adb logcat -c
-adb shell am start -W -n $PKG/.MainActivity
-sleep 8
+open_app
 alive "فتح التطبيق"
-adb exec-out screencap -p > open.png
+adb exec-out screencap -p > "home-$API.png"
 
-tap "تشغيل"; sleep 10; alive "تشغيل"; vpn "عادي"
-top; tap "وضع الألعاب"; sleep 8; alive "وضع الألعاب"; vpn "ألعاب"
-top; tap "وضع السوشيال والتنزيل"; sleep 8; alive "وضع السوشيال"; vpn "سوشيال"
-adb exec-out screencap -p > running.png
-top; tap "عادي:"; sleep 6; alive "رجوع للعادي"
-tap "نزّل بسرعة"; sleep 3; alive "تنزيل برابط فاضي"
-top; tap "إيقاف"; sleep 5; alive "إيقاف"
+tap "تشغيل"; sleep 8; alive "تشغيل"; vpn "عادي"
+tap "الشبكة"; tap "ابدأ الاختبار"; sleep 12; alive "محلل الشبكة"; sees "الفقدان\|ما وصل أي رد"
+tap "الإعدادات"; tap "Google"; sleep 4; alive "DNS يدوي"; vpn "DNS يدوي"
+tap "تلقائي (الأسرع)"; sleep 2
+tap "الرئيسية"; tap "إيقاف"; sleep 4; alive "إيقاف"; no_vpn "إيقاف"
 
+# وضع الألعاب بدون ألعاب مثبتة: لازم يطلب اختيار، ما يوقف النت
+tap "الألعاب"; tap "تشغيل Gaming PRO"; alive "بدون ألعاب"; no_vpn "بدون ألعاب"
+tap "Settings"; tap "حفظ"
+tap "تشغيل Gaming PRO"; sleep 12; alive "Gaming PRO"; vpn "ألعاب"
+sees "انقطاعات"
+adb exec-out screencap -p > "games-$API.png"
+tap "إيقاف والرجوع للوضع الطبيعي"; sleep 3; no_vpn "رجوع من الألعاب"
+sees "دقيقة"
+
+# سوشيال
+open_app; tap "الرئيسية"; tap "Social PRO — التواصل"; tap "اختيار التطبيقات"; tap "Settings"; tap "حفظ"
+tap "تشغيل Social PRO"; sleep 6; alive "Social PRO"; vpn "سوشيال"
+tap "إيقاف والرجوع للوضع الطبيعي"; sleep 3; no_vpn "رجوع من السوشيال"
+
+# تنزيل: إيقاف، قفل التطبيق، استكمال، انقطاع شبكة، تحقق
 adb shell am start -W -n $PKG/.MainActivity -a android.intent.action.SEND -t text/plain \
-    --es android.intent.extra.TEXT "https://dl.google.com/android/repository/platform-tools-latest-linux.zip"
-sleep 3; tap "نزّل بسرعة"; sleep 25; alive "تنزيل ملف"
-adb exec-out screencap -p > download.png
-adb shell ls -l /sdcard/Download
-adb shell ls /sdcard/Download | grep -q platform-tools || fail "الملف ما نزل"
-echo "ALL OK"
+    --es android.intent.extra.TEXT "http://10.0.2.2:8765/big.bin" >/dev/null
+sleep 3
+tap "أضف التنزيل"; sleep 6; alive "بدأ التنزيل"; sees "جاري التنزيل"
+adb exec-out screencap -p > "download-$API.png"
+tap "إيقاف مؤقت"; sleep 3; sees "متوقف"
+adb shell am force-stop $PKG; sleep 2
+open_app; tap "التنزيلات"; sees "متوقف"
+tap "استكمال"; sleep 3; sees "جاري التنزيل"
+adb shell svc wifi disable; adb shell svc data disable; sleep 8; alive "انقطاع الشبكة"
+adb shell svc wifi enable; adb shell svc data enable
+for i in $(seq 1 60); do dump | grep -q "اكتمل" && break; sleep 5; done
+alive "بعد رجوع الشبكة"; sees "اكتمل"
+FILE=$(adb shell "ls /sdcard/Download/big.bin /sdcard/Android/data/$PKG/files/Download/big.bin 2>/dev/null" | tr -d '\r' | grep -v 'No such' | head -1)
+[ -n "$FILE" ] || fail "الملف ما موجود"
+adb exec-out cat "$FILE" > downloaded.bin
+[ "$(sha256sum downloaded.bin | cut -d' ' -f1)" = "$SHA" ] || fail "الملف تالف"
+echo "OK الملف مطابق"
+tap "حذف من القائمة"; sleep 2; alive "حذف"
+echo "ALL OK on API $API"

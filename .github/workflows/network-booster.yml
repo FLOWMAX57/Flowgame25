@@ -8,7 +8,7 @@ on:
 permissions:
   contents: write
 jobs:
-  apk:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,38 +16,75 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Unit tests
+        run: sh net-booster/tests/run.sh
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Build
+      - name: Signing key (optional)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Lint and build
         working-directory: net-booster
-        run: gradle --no-daemon :app:assembleDebug
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: gradle --no-daemon :app:lintRelease :app:assembleRelease
+      - run: cp net-booster/app/build/outputs/apk/release/app-release.apk network-booster.apk
       - uses: actions/upload-artifact@v4
         with:
           name: network-booster-apk
-          path: net-booster/app/build/outputs/apk/debug/app-debug.apk
+          path: network-booster.apk
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [24, 34]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: network-booster-apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Test on emulator
+      - name: Test on Android ${{ matrix.api }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           arch: x86_64
-          profile: pixel_6
+          profile: pixel_2
           script: bash net-booster/smoke.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.api }}
           path: '*.png'
           if-no-files-found: ignore
+
+  release:
+    needs: emulator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: network-booster-apk
       - name: Publish download link
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          cp net-booster/app/build/outputs/apk/debug/app-debug.apk network-booster.apk
           gh release delete net-booster-latest --yes --cleanup-tag || true
-          gh release create net-booster-latest network-booster.apk --target "$GITHUB_SHA" --title "تسريع الشبكة" --notes "APK"
+          gh release create net-booster-latest network-booster.apk --target "$GITHUB_SHA" \
+            --title "تسريع الشبكة 2.0.0" \
+            --notes "Network Booster PRO 2.0.0 — الحجم: $(du -h network-booster.apk | cut -f1). اتختبر على محاكي Android 7 و14."

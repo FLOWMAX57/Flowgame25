@@ -129,6 +129,18 @@ public final class DnsCore {
         }
     }
 
+    /** قياس واحد: زمن رد السيرفر بالملي ثانية، أو -1 لو ما رد. */
+    public static int probe(InetAddress server, Protector protector, int timeoutMs) {
+        long start = System.nanoTime();
+        try {
+            byte[] reply = race(buildQuery("google.com"), java.util.Collections.singletonList(server),
+                    timeoutMs, protector);
+            return reply == null ? -1 : (int) ((System.nanoTime() - start) / 1_000_000L);
+        } catch (IOException e) {
+            return -1;
+        }
+    }
+
     public static final class Result {
         public final InetAddress server;
         public final int medianMs;

@@ -22,7 +22,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -42,18 +44,15 @@ public class BoostService extends VpnService {
     private static final int NOTIFICATION_ID = 1;
     private static final long STALE_MS = 30 * 60 * 1000L;
 
-    /** التطبيقات البتفضل شغالة في وضع السوشيال (gms عشان الإشعارات). */
-    private static final String[] SOCIAL_APPS = {
-            "com.facebook.katana", "com.facebook.lite", "com.facebook.orca", "com.facebook.mlite",
-            "com.whatsapp", "com.whatsapp.w4b", "com.instagram.android", "com.instagram.lite",
-            "com.zhiliaoapp.musically", "com.zhiliaoapp.musically.go", "com.ss.android.ugc.trill",
-            "org.telegram.messenger", "com.snapchat.android", "com.twitter.android",
-            "com.google.android.youtube", "com.google.android.apps.youtube.music",
-            "org.thunderdog.challegram", "com.android.chrome", "com.android.vending",
-            "com.android.providers.downloads", "com.google.android.gms"};
-
     static volatile boolean running;
+    static volatile String runningMode = "normal";
     static volatile List<DnsCore.Result> results = new ArrayList<>();
+    static volatile String server = "";
+    static volatile int lastLatency = -1;
+    static volatile boolean linkDown;
+    static volatile int disconnects;
+    static volatile NetStats session = new NetStats();
+    static volatile String problem = "";
     static final AtomicInteger queries = new AtomicInteger();
     static final AtomicInteger cacheHits = new AtomicInteger();
     static final AtomicInteger failures = new AtomicInteger();
@@ -67,6 +66,9 @@ public class BoostService extends VpnService {
     private ScheduledExecutorService scheduler;
     private ScheduledFuture<?> pendingTest;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private Network currentNetwork;
+    private long startedAt;
+    private int missed;
 
     /** التطبيقات البتفضل شغالة في وضع الألعاب. */
     private static final String[] GAME_APPS = {
@@ -99,12 +101,21 @@ public class BoostService extends VpnService {
             start();
         } else if (ACTION_RETEST.equals(action)) {
             cache.clear();
+            upstream = Servers.start(this);
+            server = Servers.name(upstream.get(0));
             scheduleTest(0);
         }
         return START_STICKY;
     }
 
+    /** normal أو social أو games. */
+    private String mode() {
+        return Servers.prefs(this).getString("mode", "normal");
+    }
+
     private void start() {
+        String mode = mode();
+        problem = "";
         try {
             Builder builder = new Builder()
                     .setSession("تسريع الشبكة")
@@ -112,13 +123,23 @@ public class BoostService extends VpnService {
                     .addDnsServer(Servers.VIRTUAL_DNS)
                     .setMtu(4096);
             builder.addDisallowedApplication(getPackageName());
-            String mode = mode();
             if (!mode.equals("normal")) {
-                // كل النت يدخل الـVPN ويتوقف، ما عدا تطبيقات الوضع المختار
+                Set<String> apps = Apps.selected(this, mode);
+                if (apps.isEmpty()) {
+                    // ما بنوقف النت عن كل شي لو ما في تطبيق مختار
+                    problem = "ما في تطبيق مختار للوضع ده";
+                    App.log(this, problem);
+                    shutdown();
+                    stopSelf();
+                    return;
+                }
+                // كل النت يدخل الـVPN ويتوقف، ما عدا التطبيقات المختارة
                 builder.addRoute("0.0.0.0", 0)
                         .addAddress("fd00:1:fd00:1::1", 128)
                         .addRoute("::", 0);
-                for (String app : mode.equals("games") ? GAME_APPS : SOCIAL_APPS) {
+                Set<String> allowed = new LinkedHashSet<>(apps);
+                allowed.addAll(Apps.system());
+                for (String app : allowed) {
                     try {
                         builder.addDisallowedApplication(app);
                     } catch (PackageManager.NameNotFoundException notInstalled) {
@@ -133,51 +154,133 @@ public class BoostService extends VpnService {
             if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false);
             tun = builder.establish();
         } catch (Exception e) {
+            App.log(this, "فشل تشغيل الـVPN: " + e);
             tun = null;
         }
         if (tun == null) {
+            problem = "ما قدرنا نشغل الـVPN، جرب تاني";
             shutdown();
             stopSelf();
             return;
         }
         active = true;
         running = true;
+        runningMode = mode;
         queries.set(0);
         cacheHits.set(0);
         failures.set(0);
+        session = new NetStats();
+        disconnects = 0;
+        missed = 0;
+        linkDown = false;
+        lastLatency = -1;
+        currentNetwork = null;
+        startedAt = android.os.SystemClock.elapsedRealtime();
         workers = new ThreadPoolExecutor(8, 8, 30, TimeUnit.SECONDS,
                 new ArrayBlockingQueue<>(128), new ThreadPoolExecutor.DiscardOldestPolicy());
         scheduler = Executors.newSingleThreadScheduledExecutor();
-        upstream = Servers.candidates(this, adBlock()).subList(0, 2);
+        upstream = Servers.start(this);
+        server = Servers.name(upstream.get(0));
         reader = new Thread(this::readLoop, "dns-reader");
         reader.start();
-        scheduleTest(0);
-        scheduler.scheduleWithFixedDelay(this::test, 15, 15, TimeUnit.MINUTES);
+
+        boolean games = mode.equals("games");
+        // لو عندنا نتيجة حديثة للشبكة دي ما بنعيد الفحص
+        if (Servers.saved(this).isEmpty()) scheduleTest(0);
+        // أثناء اللعب ما في فحوص ثقيلة دورية، بس قياس صغير
+        if (!games) scheduler.scheduleWithFixedDelay(this::test, 30, 30, TimeUnit.MINUTES);
+        scheduler.scheduleWithFixedDelay(this::monitor, 1, games ? 10 : 30, TimeUnit.SECONDS);
 
         // لو الشبكة اتغيرت (واي فاي / بيانات) نعيد الاختبار
         networkCallback = new ConnectivityManager.NetworkCallback() {
             @Override public void onAvailable(Network network) {
+                Network previous = currentNetwork;
+                currentNetwork = network;
+                if (previous == null || previous.equals(network)) return;
                 cache.clear();
-                scheduleTest(2);
+                scheduleTest(3);
             }
         };
         getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(networkCallback);
+        App.log(this, "بدأ " + modeName(mode) + " على " + Servers.transport(this));
     }
 
-    private boolean adBlock() {
-        return getSharedPreferences("settings", MODE_PRIVATE).getBoolean("adblock", false);
+    static String modeName(String mode) {
+        switch (mode) {
+            case "games": return "Gaming PRO";
+            case "social": return "Social PRO";
+            default: return "تحسين الشبكة";
+        }
     }
 
-    /** normal أو social أو games. */
-    private String mode() {
-        return getSharedPreferences("settings", MODE_PRIVATE).getString("mode", "normal");
+    private synchronized void scheduleTest(int delaySeconds) {
+        if (!active) return;
+        if (pendingTest != null) pendingTest.cancel(false);
+        pendingTest = scheduler.schedule(this::test, delaySeconds, TimeUnit.SECONDS);
     }
 
-    private String title() {
-        switch (mode()) {
-            case "games": return "وضع الألعاب: باقي التطبيقات موقوفة";
-            case "social": return "وضع السوشيال: باقي التطبيقات موقوفة";
-            default: return "تسريع الشبكة شغال";
+    /** قياس صغير (طلب DNS واحد) لمراقبة الاتصال. */
+    private void monitor() {
+        try {
+            int ms = DnsCore.probe(upstream.get(0), this::protect, 2000);
+            if (!active) return;
+            session.add(ms);
+            lastLatency = ms;
+            if (ms < 0) {
+                if (++missed == 3) {
+                    linkDown = true;
+                    disconnects++;
+                    App.log(this, "انقطاع في الاتصال");
+                    update("الاتصال مقطوع");
+                }
+                return;
+            }
+            missed = 0;
+            if (linkDown) {
+                linkDown = false;
+                App.log(this, "رجع الاتصال");
+                cache.clear();
+                scheduleTest(1);
+            }
+            update(server + " • استجابة DNS " + ms + " ms");
+        } catch (RuntimeException e) {
+            App.log(this, "خطأ في المراقبة: " + e);
+        }
+    }
+
+    private void update(String text) {
+        getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(text));
+    }
+
+    private void test() {
+        try {
+            List<InetAddress> candidates = Servers.candidates(this);
+            List<DnsCore.Result> measured = DnsCore.benchmark(candidates, this::protect);
+            if (!active) return;
+            results = measured;
+            List<InetAddress> best = new ArrayList<>();
+            for (DnsCore.Result r : measured) {
+                if (r.score() != Integer.MAX_VALUE && best.size() < 2) best.add(r.server);
+            }
+            if (best.isEmpty()) return;
+            // ما نغير السيرفر الحالي لو لسه قريب من الأفضل
+            InetAddress old = upstream.get(0);
+            for (DnsCore.Result r : measured) {
+                if (r.server.equals(old) && r.score() != Integer.MAX_VALUE
+                        && r.score() <= measured.get(0).score() * 5 / 4 + 10 && !best.get(0).equals(old)) {
+                    best.remove(old);
+                    best.add(0, old);
+                }
+            }
+            if (best.size() > 2) best = new ArrayList<>(best.subList(0, 2));
+            Servers.save(this, best);
+            if (Servers.manual(this).equals("auto")) {
+                upstream = best.size() == 2 ? best : Servers.start(this);
+                server = Servers.name(upstream.get(0));
+            }
+            if (!mode().equals("games")) prewarm();
+        } catch (RuntimeException e) {
+            App.log(this, "خطأ في الاختبار: " + e);
         }
     }
 
@@ -190,34 +293,6 @@ public class BoostService extends VpnService {
             } catch (IOException ignored) {
                 // نجرب تاني في الاختبار الجاي
             }
-        }
-    }
-
-    private synchronized void scheduleTest(int delaySeconds) {
-        if (!active) return;
-        if (pendingTest != null) pendingTest.cancel(false);
-        pendingTest = scheduler.schedule(this::test, delaySeconds, TimeUnit.SECONDS);
-    }
-
-    private void test() {
-        try {
-            boolean adBlock = adBlock();
-            List<InetAddress> candidates = Servers.candidates(this, adBlock);
-            List<DnsCore.Result> measured = DnsCore.benchmark(candidates, this::protect);
-            if (!active) return;
-            List<InetAddress> best = new ArrayList<>();
-            for (DnsCore.Result r : measured) {
-                if (r.score() != Integer.MAX_VALUE && best.size() < 2) best.add(r.server);
-            }
-            upstream = best.isEmpty() ? candidates.subList(0, 2) : best;
-            results = measured;
-            prewarm();
-            String text = best.isEmpty()
-                    ? "ما في رد من السيرفرات، تأكد من الشبكة"
-                    : Servers.name(best.get(0)) + " — " + measured.get(0).medianMs + " ms";
-            getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(text));
-        } catch (RuntimeException e) {
-            // ما نوقف الجدولة بسبب خطأ عابر
         }
     }
 
@@ -260,7 +335,7 @@ public class BoostService extends VpnService {
                 reply = DnsCore.race(query, servers, 1500, this::protect);
                 if (reply == null) {
                     // محاولة أخيرة بكل السيرفرات
-                    servers = Servers.candidates(this, adBlock());
+                    servers = Servers.candidates(this);
                     reply = DnsCore.race(query, servers, 3000, this::protect);
                 }
                 if (reply != null && (reply[2] & 0x02) != 0) {
@@ -313,7 +388,8 @@ public class BoostService extends VpnService {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, "boost") : new Notification.Builder(this);
         return b.setSmallIcon(R.drawable.ic_bolt)
-                .setContentTitle(title())
+                .setContentTitle(mode().equals("normal") ? "تسريع الشبكة شغال"
+                        : modeName(mode()) + ": باقي التطبيقات موقوفة")
                 .setContentText(text)
                 .setContentIntent(open)
                 .setOngoing(true)
@@ -322,7 +398,17 @@ public class BoostService extends VpnService {
                 .build();
     }
 
+    private void saveReport() {
+        NetStats stats = session;
+        long minutes = (android.os.SystemClock.elapsedRealtime() - startedAt) / 60000;
+        String report = modeName(runningMode) + " • " + minutes + " دقيقة • انقطاعات: " + disconnects
+                + "\n" + stats.summary();
+        Servers.prefs(this).edit().putString("report_" + runningMode, report).apply();
+        App.log(this, "انتهى " + modeName(runningMode) + " بعد " + minutes + " دقيقة، انقطاعات: " + disconnects);
+    }
+
     private synchronized void shutdown() {
+        if (active) saveReport();
         active = false;
         running = false;
         results = new ArrayList<>();
@@ -353,6 +439,8 @@ public class BoostService extends VpnService {
     }
 
     @Override public void onRevoke() {
+        App.log(this, "تطبيق VPN تاني أخد الاتصال، اتوقف التحسين");
+        problem = "اتوقف لأن تطبيق VPN تاني اشتغل";
         shutdown();
         stopSelf();
     }

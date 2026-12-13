@@ -9,6 +9,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <package android:name="com.facebook.katana" />
         <package android:name="com.facebook.lite" />
         <package android:name="com.facebook.orca" />
@@ -43,9 +47,12 @@
         <package android:name="com.supercell.clashroyale" />
         <package android:name="com.roblox.client" />
         <package android:name="com.google.android.play.games" />
+        <package android:name="com.tencent.iglite" />
+        <package android:name="com.google.android.gsf" />
     </queries>
 
     <application
+        android:name=".App"
         android:label="تسريع الشبكة"
         android:icon="@drawable/ic_bolt"
         android:supportsRtl="true"

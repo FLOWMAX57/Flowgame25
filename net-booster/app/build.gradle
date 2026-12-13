@@ -7,8 +7,25 @@ android {
         applicationId 'com.flowgame.netbooster'
         minSdk 24
         targetSdk 34
-        versionCode 5
-        versionName '1.3.1'
+        versionCode 6
+        versionName '2.0.0'
+    }
+    // مفتاح التوقيع من GitHub Secrets لو موجود (ما بيتحفظ في المستودع)، وإلا مفتاح debug
+    def keystore = System.getenv('KEYSTORE_FILE')
+    signingConfigs {
+        if (keystore) {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig keystore ? signingConfigs.release : signingConfigs.debug
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
